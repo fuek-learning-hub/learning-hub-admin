@@ -68,6 +68,9 @@ td{padding:10px 12px;border-top:1px solid #e3efdd}tr:nth-child(even) td{backgrou
 .md img{width:100%;border-radius:10px;border:1px solid var(--line)}
 .md .full{white-space:pre-wrap;background:var(--gl);border-radius:10px;padding:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
+.fr{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.fr .btn{padding:8px 14px}
+.md textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;resize:vertical}
+.rpl{background:#fff7d6;border-radius:10px;padding:8px 10px;font-size:13px;margin-top:2px}
 @media(max-width:640px){.banner .mg{display:none}.bi{width:54px;height:54px;font-size:24px}header{padding:8px}}
 </style>
 </head>
@@ -104,8 +107,8 @@ td{padding:10px 12px;border-top:1px solid #e3efdd}tr:nth-child(even) td{backgrou
 <script>
 var C = window.HUB_CONFIG || {};
 var sb = supabase.createClient(C.supabaseUrl, C.supabaseAnonKey);
-var D = { fb: [], users: [], pf: {}, saves: 0, urls: {}, err: '' };
-var view = 'home', q = '';
+var D = { fb: [], users: [], pf: {}, saves: 0, urls: {}, rt: [], err: '' };
+var view = 'home', q = '', fbf = 'all';
 var P = {
   home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
@@ -127,7 +130,8 @@ var P = {
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.01"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18"/>',
-  chev: '<path d="M6 9l6 6 6-6"/>'
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  plus: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>'
 };
 function ic(n, s) {
   s = s || 18;
@@ -136,7 +140,7 @@ function ic(n, s) {
 function pd(s) { return String(s || '').replace(/-/g, ' ').replace(/\b\w/g, function (l) { return l.toUpperCase(); }); }
 document.querySelectorAll('[data-ic]').forEach(function (e) { e.innerHTML = ic(e.dataset.ic, +e.dataset.s || 18); });
 var TYPES = { course_issue: ['Course Issue', 'book'], bug: ['Report a Bug', 'bug'], suggestion: ['Suggestion', 'star'],
-              other_issue: ['Other Issue', 'alert'], rating: ['Rate Our App', 'star'], general: ['General', 'chat'] };
+              other_issue: ['Other Issue', 'alert'], rating: ['Rate Our App', 'star'], general: ['General', 'chat'], course_request: ['Course Request', 'plus'] };
 var TITLES = {
   home: ['home', 'Dashboard', 'A quick look at the Learning Hub.'],
   feedback: ['chat', 'Feedback Records', 'View all feedback submitted through the Learning Hub platform.'],
@@ -185,12 +189,14 @@ function load() {
   return Promise.all([
     sb.from('feedback').select('*').order('created_at', { ascending: false }).limit(500),
     sb.from('profiles').select('*').order('created_at', { ascending: false }).limit(2000),
-    sb.from('user_courses').select('id', { count: 'exact', head: true })
+    sb.from('user_courses').select('id', { count: 'exact', head: true }),
+    sb.from('app_ratings').select('*').order('created_at', { ascending: false }).limit(500)
   ]).then(function (r) {
     D.err = (r[0].error || r[1].error || {}).message || '';
     D.fb = r[0].data || [];
     D.users = r[1].data || [];
     D.saves = r[2].count || 0;
+    D.rt = r[3].data || [];
     D.pf = {};
     D.users.forEach(function (u) { D.pf[u.id] = u; });
     var paths = D.fb.map(function (x) { return x.attachment_path; }).filter(Boolean);
@@ -211,24 +217,42 @@ function card(x) {
     '</b><span class="badge">' + ic(t[1], 13) + ' ' + t[0] + (x.status === 'done' ? ' ' + ic('check', 13) : '') + '</span></div>' +
     '<div class="cb"><div class="th">' + (img ? '<img src="' + img + '" alt="">' : ic('img', 26)) + '</div><div class="ct"><p>' + ic('mail', 14) + esc(u.email || '—') +
     '</p><p>' + ic('phone', 14) + esc(u.phone || '—') + '</p><p>' + ic('cal', 14) + fmt(x.created_at) + '</p></div></div>' +
-    '<div class="msg"><b>Message:</b> ' + esc(x.message) + '</div><button class="view" data-i="' + x.id + '">' + ic('eye', 16) + ' View Full Feedback</button></div>';
+    '<div class="msg"><b>Message:</b> ' + esc(x.message) + '</div>' + (x.reply ? '<div class="msg rpl"><b>Your reply:</b> ' + esc(x.reply) + '</div>' : '') + '<button class="view" data-i="' + x.id + '">' + ic('eye', 16) + ' View Full Feedback</button></div>';
 }
 
+function fbList() {
+  return D.fb.filter(function (x) { return fbf === 'all' || (fbf === 'course_request' && x.kind === 'course_request') || (fbf === 'open' && x.status !== 'done'); });
+}
 function pageFeedback() {
   var courses = {};
   D.fb.forEach(function (x) { if (x.course_id) courses[x.course_id] = 1; });
-  var latest = D.fb[0] ? fmt(D.fb[0].created_at) : '—';
+  var latest = D.fb[0] ? fmt(D.fb[0].created_at) : '—', L = fbList();
+  var nReq = D.fb.filter(function (x) { return x.kind === 'course_request'; }).length;
+  var nOpen = D.fb.filter(function (x) { return x.status !== 'done'; }).length;
+  var chips = [['all', 'All (' + D.fb.length + ')'], ['course_request', 'Course Requests (' + nReq + ')'], ['open', 'Not done (' + nOpen + ')']].map(function (c) {
+    return '<button class="btn' + (fbf === c[0] ? '' : ' o') + '" data-f="' + c[0] + '">' + c[1] + '</button>';
+  }).join('');
   return '<div class="stats">' + stat('chat', D.fb.length, 'Total Feedbacks') + stat('book', Object.keys(courses).length, 'Courses Involved') +
     stat('check', D.fb.length, 'Messages Received') + stat('cal', 'Latest Entry', latest, 'l') + '</div>' +
-    (D.fb.length ? '<div class="grid">' + D.fb.map(card).join('') + '</div>' : '<p class="info">No feedback yet.</p>') +
-    '<p class="info">' + ic('info', 16) + ' Showing ' + (D.fb.length ? '1 – ' + D.fb.length : 0) + ' of ' + D.fb.length + ' feedbacks</p>';
+    '<div class="fr">' + chips + '</div>' +
+    (L.length ? '<div class="grid">' + L.map(card).join('') + '</div>' : '<p class="info">Nothing here.</p>') +
+    '<p class="info">' + ic('info', 16) + ' Showing ' + (L.length ? '1 – ' + L.length : 0) + ' of ' + D.fb.length + ' feedbacks</p>';
 }
 
+function ratingsTable() {
+  if (!D.rt.length) return '';
+  return '<h3 class="info">Latest ratings</h3><div class="tw"><table><tr><th>Date</th><th>Name</th><th>Stars</th><th>Comment</th></tr>' +
+    D.rt.slice(0, 5).map(function (r) {
+      var u = D.pf[r.user_id] || {};
+      return '<tr><td>' + fmt(r.created_at) + '</td><td>' + esc(u.full_name || '—') + '</td><td>' + r.stars + ' / 5</td><td>' + esc(r.comment || '—') + '</td></tr>';
+    }).join('') + '</table></div>';
+}
 function pageHome() {
   var fresh = D.fb.filter(function (x) { return x.status !== 'done'; }).length;
+  var avg = D.rt.length ? (D.rt.reduce(function (a, r) { return a + r.stars; }, 0) / D.rt.length).toFixed(1) + ' / 5' : '—';
   return '<div class="stats">' + stat('users', D.users.length, 'Total Users') + stat('chat', D.fb.length, 'Total Feedbacks') +
-    stat('spark', fresh, 'Not marked done') + stat('bookmark', D.saves, 'Courses Saved') + '</div>' +
-    '<h3 class="info">Latest sign-ups</h3>' + logsTable(D.users.slice(0, 5));
+    stat('spark', fresh, 'Not marked done') + stat('bookmark', D.saves, 'Courses Saved') + stat('star', avg, 'App Rating (' + D.rt.length + ')') + '</div>' +
+    '<h3 class="info">Latest sign-ups</h3>' + logsTable(D.users.slice(0, 5)) + ratingsTable();
 }
 
 function logsTable(rows) {
@@ -266,6 +290,7 @@ $('#nav').onclick = function (e) {
   view = b.dataset.v; render();
 };
 $('#main').addEventListener('click', function (e) {
+  var fc = e.target.closest('[data-f]'); if (fc) { fbf = fc.dataset.f; return render(); }
   var v = e.target.closest('.view'); if (v) return openFb(+v.dataset.i);
   if (e.target.id === 'csv') return csv();
   if (e.target.id === 'rf') return load().then(render);
@@ -295,9 +320,20 @@ function openFb(id) {
   $('#ov').innerHTML = '<div class="md"><div class="ch"><span class="av">' + ic('user', 18) + '</span><b>' + esc(u.full_name || 'Guest') + '</b><span class="badge">' + ic(t[1], 13) + ' ' + t[0] + '</span></div>' +
     '<p class="ct">' + ic('mail', 14) + esc(u.email || '—') + '<br>' + ic('phone', 14) + esc(u.phone || '—') + '<br>' + ic('cal', 14) + fmt(x.created_at) + (x.course_id ? '<br>' + ic('book', 14) + 'Course: ' + esc(x.course_id) : '') + '</p>' +
     '<div class="full">' + esc(x.message) + '</div>' + (img ? '<img src="' + img + '" alt="Screenshot">' : '') +
+    (x.user_id
+      ? '<div><b>Reply to this student</b><p class="info" style="margin:2px 0 6px">' + (x.reply ? 'Replied ' + fmt(x.replied_at) + (x.reply_read ? ' (seen by the student)' : ' (not seen yet)') : 'They will see it as a pop-up in the app.') + '</p><textarea id="rp" maxlength="1000" placeholder="Write your reply...">' + esc(x.reply || '') + '</textarea><button class="btn" id="sr" style="margin-top:8px">' + (x.reply ? 'Update reply' : 'Send reply') + '</button></div>'
+      : '<p class="info">This was sent by a guest, so it cannot be replied to.</p>') +
     '<div class="row"><button class="btn" id="mk">' + (x.status === 'done' ? 'Reopen' : 'Mark as done') + '</button><button class="btn r" id="dl">Delete</button><button class="btn o" id="cl">Close</button></div></div>';
   $('#ov').hidden = false;
   $('#cl').onclick = closeFb;
+  if ($('#sr')) $('#sr').onclick = function () {
+    var t = $('#rp').value.trim();
+    if (!t) return alert('Write a reply first.');
+    sb.from('feedback').update({ reply: t, replied_at: new Date().toISOString(), reply_read: false, status: 'done' }).eq('id', id).then(function (r) {
+      if (r.error) return alert(r.error.message);
+      closeFb(); load().then(render);
+    });
+  };
   $('#mk').onclick = function () {
     sb.from('feedback').update({ status: x.status === 'done' ? 'new' : 'done' }).eq('id', id).then(function (r) {
       if (r.error) return alert(r.error.message);
